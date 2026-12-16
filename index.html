@@ -899,7 +899,7 @@
         <button class="btn" id="closeSourceModalBtn">✕</button>
       </div>
       <div class="modal-body">
-        <p id="modalSyncStatus" style="color:#93c5fd; font-weight:600;">目前模式：無 Token 公開連線（05:00 靜態檔 + 本地跨日快取 + 即時 API）</p>
+        <p id="modalSyncStatus" style="color:#93c5fd; font-weight:600;">目前模式：無 Token 公開連線（自動對齊最新有分點交易日）</p>
         <div class="modal-field">
           <label for="jsonEndpointInput">每日 05:00 自動更新靜態 JSON 路徑（預設 ./data/chip_data.json）</label>
           <input type="text" id="jsonEndpointInput" value="./data/chip_data.json" />
@@ -1010,7 +1010,7 @@
       return new Date(shiftedMs).toISOString().slice(0, 10);
     }
 
-    const CACHE_PREFIX = "tw_chip_cache_v3_";
+    const CACHE_PREFIX = "tw_chip_cache_v4_";
 
     function saveStockToLocalCache(code, stockObj) {
       try {
@@ -1037,6 +1037,20 @@
         localStorage.removeItem(CACHE_PREFIX + code);
       } catch (e) {}
       return null;
+    }
+
+    /**
+     * 取得該檔個股「最新有分點明細」的交易日；若尚無分點明細則回退至最新 K 線日期
+     */
+    function getLatestEffectiveBrokerDate(stock) {
+      if (!stock || !stock.ohlcv || stock.ohlcv.length === 0) return "";
+      const brokerDates = Object.keys(stock.brokerDaily || {})
+        .filter(d => Object.keys(stock.brokerDaily[d] || {}).length > 0)
+        .sort();
+      if (brokerDates.length > 0) {
+        return brokerDates[brokerDates.length - 1];
+      }
+      return stock.ohlcv[stock.ohlcv.length - 1].date;
     }
 
     const state = {
@@ -1185,8 +1199,8 @@
         state.db[code] = stockObj;
         saveStockToLocalCache(code, stockObj);
 
-        const latestDay = ohlcv[ohlcv.length - 1].date;
-        updateStatusBadge("live", `已下載 ${code} ${meta.name} (${meta.market} · 最新 ${latestDay})`);
+        const effectiveDate = getLatestEffectiveBrokerDate(stockObj);
+        updateStatusBadge("live", `已下載 ${code} ${meta.name} (${meta.market} · 分點基準 ${effectiveDate})`);
         return stockObj;
       } catch (err) {
         updateStatusBadge("fallback", `下載失敗：${err.message}`);
@@ -1244,8 +1258,8 @@
         if (cached) {
           stock = cached;
           state.db[cleanCode] = cached;
-          const latestDay = cached.ohlcv[cached.ohlcv.length - 1].date;
-          updateStatusBadge("live", `本地快取 ${cleanCode} ${cached.name} (最新 ${latestDay})`);
+          const effectiveDate = getLatestEffectiveBrokerDate(cached);
+          updateStatusBadge("live", `本地快取 ${cleanCode} ${cached.name} (分點基準 ${effectiveDate})`);
         }
       }
 
@@ -1264,11 +1278,13 @@
       elMarketTag.textContent = stock.market || "上市櫃";
       ensureOptionInSelect(cleanCode, stock.name, stock.market || "上市櫃");
 
-      const latestDate = stock.ohlcv[stock.ohlcv.length - 1].date;
-      state.baseDate = latestDate;
-      elBaseDate.value = latestDate;
+      // 自動對齊最新有券商分點資料的交易日（避開剛收盤尚未公布分點的空白日）
+      const alignedDate = getLatestEffectiveBrokerDate(stock);
+      const maxKDate = stock.ohlcv[stock.ohlcv.length - 1].date;
+      state.baseDate = alignedDate;
+      elBaseDate.value = alignedDate;
       elBaseDate.min = stock.ohlcv[0].date;
-      elBaseDate.max = latestDate;
+      elBaseDate.max = maxKDate;
 
       if (!preserveSelection) {
         state.selectedBrokers.clear();
@@ -1329,7 +1345,7 @@
       const buildRows = (rows, tbody) => {
         tbody.innerHTML = "";
         if (rows.length === 0) {
-          tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:14px;">該基準日區間尚無分點明細資料</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:14px;">該基準日 (${state.baseDate}) 尚無分點明細資料</td></tr>`;
           return;
         }
 
