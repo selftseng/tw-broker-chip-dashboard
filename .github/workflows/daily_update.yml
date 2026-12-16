@@ -1,0 +1,36 @@
+name: Daily TWSE & Broker Chip Update (05:00 TWT)
+
+on:
+  schedule:
+    # UTC 21:00 (週一至週五) = 台灣時間 UTC+8 次日凌晨 05:00 (週二至週六)
+    - cron: '0 21 * * 1-5'
+  workflow_dispatch: # 支援手動一鍵觸發更新
+
+permissions:
+  contents: write
+
+jobs:
+  update-data:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Fetch latest TWSE/TPEx & Broker data
+        run: python fetch_chip_data.py
+
+      - name: Commit and push updated JSON
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add data/chip_data.json
+          git diff --quiet && git diff --staged --quiet || git commit -m "chore: daily 05:00 TWT chip data update"
+          git push
